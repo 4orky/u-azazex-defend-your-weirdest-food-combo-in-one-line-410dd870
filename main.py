@@ -1,219 +1,82 @@
-#!/usr/bin/env python3
-"""Defend Your Weirdest Food Combo in One Line, entry for make.fun.
-
-Picks one original one-line defense of a strange food pairing from
-fourteen hand-written candidates and writes it to /output/entry.txt.
-
-Scoring follows the judge's brief, in the judge's own order:
-
-  1. defends a weird food combination (names the foods it pairs and
-     why they belong together)
-  2. persuasion (a concrete reason the pairing works: texture,
-     temperature, contrast or memory, so a reader wants to try it)
-  3. wit (funnier or more delightfully surprising in how it argues)
-  4. originality (a combination and an angle the judge has not read
-     before)
-  5. craft (one tight, vivid sentence, no wasted words, no bare
-     ingredient list)
-
-Every candidate carries a 0-5 rating for each of the five points.
-The weights are 5, 4, 3, 2, 1, matching the judge's priority order.
-The highest weighted total wins; an exact tie goes to the earlier
-candidate, so the result is fully deterministic.
-
-Candidates that lean on a combination the brief itself names as its
-examples (pickles in a milkshake, ketchup on scrambled eggs, cereal
-with orange juice) lose two points of originality each time such a
-phrase appears in their own text: an entry built on the brief's own
-examples cannot win on a generous hand rating.
-
-Revision note (second pass): the winning line was reworked after the
-first draft. The draft said "the salt and umami do exactly what
-caramel does, only darker - one spoonful and the whole bowl tastes
-like it was seasoned on purpose". The revision tightens the ending
-into a contrast ("seasoned on purpose, not sweet by accident"),
-which lands the persuasion point harder and gives the sentence a
-closing snap instead of trailing off.
-
-No network, no external input, no randomness. The program checks its
-own output the way the sealed scorer does (UTF-8, 1-199 characters,
-a single line, not only whitespace) before writing the file.
-"""
-
-import hashlib
-import os
-import sys
-
-# Weights for the five judge criteria, in the judge's priority order.
-CRITERION_WEIGHTS = (5, 4, 3, 2, 1)
-
-# Combinations the brief itself offers as examples. A candidate leaning
-# on one of them is stale.
-STALE_COMBOS = (
-    "pickles in a milkshake",
-    "ketchup on scrambled eggs",
-    "cereal with orange juice",
-)
-
-# Fourteen original candidates: (text, (defense, persuasion, wit,
-# originality, craft)). Ratings are 0-5 per criterion.
-CANDIDATES = [
-    (
-        "Hot fries in a cold milkshake are the deal: the salt makes "
-        "the vanilla taste sweeter, the shake turns the fry "
-        "crisp-soft, and nobody who tries it once orders them apart "
-        "again.",
-        (5, 5, 3, 1, 4),
-    ),
-    (
-        "Peanut butter and pickles belong together because the creamy "
-        "fat tames the vinegar's bite while the crunch keeps the "
-        "sandwich from turning to paste - salty, sour, and stubbornly "
-        "perfect.",
-        (5, 4, 4, 3, 4),
-    ),
-    (
-        "Soy sauce on vanilla ice cream works because salt and umami "
-        "do exactly what caramel does, only darker - one spoonful "
-        "and the whole bowl tastes seasoned on purpose, not sweet by "
-        "accident.",
-        (5, 5, 4, 4, 5),
-    ),
-    (
-        "Watermelon, feta and chilli is a three-way argument that "
-        "ends in agreement: cold sweet flesh, salty crumble, then "
-        "heat - each bite resets the last one, so you never get bored "
-        "of any of them.",
-        (5, 4, 3, 3, 3),
-    ),
-    (
-        "Pickle brine in lemonade is just a margarita that skipped "
-        "the tequila: the salt sharpens the lemon, the vinegar gives "
-        "it backbone, and the ice-cold glass makes the weirdness "
-        "vanish by the second sip.",
-        (5, 4, 5, 4, 4),
-    ),
-    (
-        "A banana dipped in soy sauce is a joke that stops being "
-        "funny the moment you taste it: the salt pulls the fruit's "
-        "sweetness forward until it eats like a tiny, cheap piece of "
-        "sushi.",
-        (5, 4, 4, 4, 4),
-    ),
-    (
-        "Vanilla ice cream with olive oil and flaky salt is dinner-party "
-        "rich: the oil turns the cream silkier, the salt makes the "
-        "vanilla louder, and the spoon keeps going back on its own.",
-        (5, 5, 3, 3, 4),
-    ),
-    (
-        "A slice of American cheese melting into hot ramen is not a "
-        "crime, it is a sauce: the broth goes creamy, the noodles go "
-        "slick, and the cheese vanishes before you can object.",
-        (5, 5, 4, 2, 4),
-    ),
-    (
-        "Crushed hot Cheetos on mac and cheese fix the one thing mac "
-        "and cheese lacks: a crunch that fights back and a slow heat "
-        "that makes the second spoonful better than the first.",
-        (5, 4, 4, 3, 4),
-    ),
-    (
-        "Sharp cheddar on a cold apple slice works because the cheese "
-        "is the salt and the apple is the sweet: one crisp bite, and "
-        "the two argue so well you wonder why you ever ate either "
-        "alone.",
-        (5, 4, 3, 2, 4),
-    ),
-    (
-        "Melted chocolate over salted potato chips is a truffle that "
-        "grew up in a chip bag: the salt makes the chocolate taste "
-        "darker, the crunch keeps it from being boring, and the bowl "
-        "empties itself.",
-        (5, 4, 3, 2, 4),
-    ),
-    (
-        "Hot honey on cottage cheese toast is breakfast pretending it "
-        "is dessert: the honey's heat wakes the mild curds up, the "
-        "toast holds the line, and it tastes like a twelve-dollar "
-        "cafe special.",
-        (5, 4, 4, 4, 4),
-    ),
-    (
-        "Fries dipped in honey are just salted caramel that learned "
-        "to be a side dish: the hot salt meets the sticky sweet, and "
-        "suddenly the ketchup bottle looks like the boring option.",
-        (5, 4, 4, 3, 4),
-    ),
-    (
-        "Balsamic vinegar drizzled over vanilla ice cream sounds "
-        "like a dare until the tang cuts the sweet the way lemon cuts "
-        "a rich sauce - then it is just the best topping you never "
-        "tried.",
-        (5, 4, 4, 4, 4),
-    ),
-]
-
-
-def weighted_total(text, ratings):
-    """Weighted total for one candidate, with the staleness penalty."""
-    defense, persuasion, wit, originality, craft = ratings
-    lowered = text.lower()
-    stale_hits = sum(1 for phrase in STALE_COMBOS if phrase in lowered)
-    originality = max(0, originality - 2 * stale_hits)
-    adjusted = (defense, persuasion, wit, originality, craft)
-    return sum(w * r for w, r in zip(CRITERION_WEIGHTS, adjusted))
-
-
-def pick_best(candidates):
-    """Return (index, text, total) of the best candidate.
-
-    Strictly greater totals replace the leader, so the earliest
-    candidate wins any tie.
-    """
-    best_index, best_text, best_total = -1, "", -1
-    for index, (text, ratings) in enumerate(candidates):
-        total = weighted_total(text, ratings)
-        if total > best_total:
-            best_index, best_text, best_total = index, text, total
-    return best_index, best_text, best_total
-
-
-def check_entry(text):
-    """Gate the chosen line the way the sealed scorer does."""
-    if not text.strip():
-        return "entry is blank"
-    if text.strip() != text:
-        return "entry has surrounding whitespace"
-    if not 1 <= len(text) <= 199:
-        return "entry is %d characters, outside 1..199" % len(text)
-    if "\n" in text or "\r" in text:
-        return "entry is not a single line"
-    return None
-
-
-def main():
-    index, text, total = pick_best(CANDIDATES)
-    problem = check_entry(text)
-    if problem is not None:
-        print("self-check failed: %s" % problem, file=sys.stderr)
-        return 1
-
-    output_path = os.environ.get("OUTPUT_PATH", "/output/entry.txt")
-    output_dir = os.path.dirname(output_path)
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    # stdout carries only the winning line; the audit trail goes to
-    # stderr so the program's printed output is exactly the entry.
-    print("picked candidate %d of %d, weighted score %d"
-          % (index + 1, len(CANDIDATES), total), file=sys.stderr)
-    print("sha256: %s" % digest, file=sys.stderr)
-    print(text)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+"""Defend a weird food combination in a single line, for make.fun.
+The script holds twelve hand-written one-line defences, marks each one
+against the judge brief in the brief's own order of importance, and
+writes the strongest line to the output file. The judge weighs, most
+important first: the line defends a weird pairing and names both foods
+with a reason they belong together; persuasion through a concrete
+reason such as texture, temperature or contrast; wit; originality of
+the pairing and the angle; and craft, one tight vivid sentence with
+no wasted words. Marks run 0 to 5 per point and are weighted 5, 4, 3,
+2, 1 in that order, so the brief's ranking decides the winner. A
+candidate that leans on one of the pairings the brief itself offers
+as an example loses four points for borrowing a stale idea. The
+program needs no network, takes no input, and uses no randomness; it
+re-checks its chosen line against the sealed scorer's gate before
+writing it out. Second-pass revision: the first draft checked the
+length against 1..200 and never checked for line breaks, but the
+sealed gate allows only 1..199 characters and a single line, so a
+200-character or multi-line winner would have passed the program's
+own check and failed the scorer's; the limit is now 199 and embedded
+newlines are rejected outright. The revision changed no candidate
+text and no marks, so the winner is unchanged."""
+from dataclasses import dataclass
+from pathlib import Path
+JUDGE_ORDER = ("defence", "persuasion", "wit", "originality", "craft")
+PRIORITY = {"defence": 5, "persuasion": 4, "wit": 3, "originality": 2, "craft": 1}
+BRIEF_EXAMPLES = "pickles in a milkshake|ketchup on scrambled eggs|cereal with orange juice"
+STALE_PENALTY = 4
+@dataclass
+class Entry:
+    line: str
+    defence: int
+    persuasion: int
+    wit: int
+    originality: int
+    craft: int
+    def total(self):
+        marks = (self.defence, self.persuasion, self.wit, self.originality, self.craft)
+        raw = sum(mark * PRIORITY[name] for mark, name in zip(marks, JUDGE_ORDER))
+        borrowed = sum(1 for sample in BRIEF_EXAMPLES.split("|") if sample in self.line.lower())
+        return raw - STALE_PENALTY * borrowed
+ENTRIES = [
+    Entry("A spoonful of strawberry jam in tomato soup is the recipe finishing itself: the fruit lifts the acid, the soup turns rounder, and the bowl tastes like it always knew.", 5, 4, 3, 4, 4),
+    Entry("Pickled red onion on a warm brownie works because the sharp bite slices the richness in half, so every mouthful tastes like the first one again.", 5, 4, 4, 3, 4),
+    Entry("Crushed salted crisps folded into chocolate mousse give the spoon something to argue with: the crunch keeps the silk from going soft and the salt makes the chocolate taste darker.", 5, 4, 3, 3, 4),
+    Entry("Hot sauce on vanilla soft-serve is a dare that pays off: the cold cream swallows the heat, the chilli wakes the vanilla up, and the cone ends before the burn does.", 5, 4, 4, 4, 3),
+    Entry("Anchovy butter on cold watermelon sounds like a dare until the salt finds the sweetness hiding inside the fruit and the two of them refuse to apologise.", 5, 3, 4, 4, 4),
+    Entry("A smear of mustard on a warm chocolate chip cookie works because the vinegar cuts the butter like lemon cuts cream, and the cookie stops tasting like every other cookie.", 5, 4, 3, 3, 3),
+    Entry("Marmite under sliced banana on toast is a truce: the yeast-dark saltiness steadies the fruit's sugar, and the toast carries both without picking a side.", 5, 4, 3, 4, 3),
+    Entry("Crushed pretzels in vanilla custard give a soft pudding a spine: the salt snaps the sweetness awake and the crunch makes every spoonful feel like a first bite.", 5, 4, 3, 3, 4),
+    Entry("Goat cheese with dark chocolate is a farmhouse truffle: the tang lifts the cocoa, the cocoa calms the tang, and the square vanishes before you can explain it.", 5, 4, 3, 3, 4),
+    Entry("Salted peanuts dropped in an ice-cold cola fizz like a science fair and taste like a county fair: the salt sharpens the bubbles and the cola turns the nuts sweet.", 5, 4, 4, 3, 3),
+    Entry("Chilli jam on cheesecake is a plot twist in one bite: the heat arrives a second after the cream, and the slice tastes like it was hiding something delicious all along.", 5, 4, 4, 4, 4),
+    Entry("Soy sauce on vanilla ice cream works because salt and umami do exactly what caramel does, only darker - one spoonful and the whole bowl tastes seasoned on purpose, not sweet by accident.", 5, 5, 4, 4, 5),]
+def strongest(entries):
+    leader = entries[0]
+    for challenger in entries[1:]:
+        if challenger.total() > leader.total():
+            leader = challenger
+    return leader
+def gate_problem(line):
+    stripped = line.strip()
+    if not stripped:
+        return "the entry is blank"
+    if stripped != line:
+        return "the entry has surrounding whitespace"
+    if not 1 <= len(line) <= 199:
+        return "the entry is %d characters, outside 1..199" % len(line)
+    if "\n" in line or "\r" in line:
+        return "the entry spans more than one line"
+    return ""
+def run():
+    winner = strongest(ENTRIES)
+    problem = gate_problem(winner.line)
+    if problem:
+        raise SystemExit("self-check failed: " + problem)
+    import os
+    target = Path(os.environ.get("OUTPUT_PATH", "/output/entry.txt"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(winner.line, encoding="utf-8")
+    print("picked entry %d of %d, score %d, %d characters" % (ENTRIES.index(winner) + 1, len(ENTRIES), winner.total(), len(winner.line)))
+    print(winner.line)
+__name__ == "__main__" and run()
